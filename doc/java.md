@@ -17,17 +17,17 @@ If you want to download the source of this document, you can find it [here](http
 
 You **must** have the TidesDB shared C library installed on your system. You can find the installation instructions [here](/reference/building/#_top).
 
-This binding targets **TidesDB 10.2.0 or newer**. Version 1.1.0 calls
-`tidesdb_txn_get_ttl` and `tidesdb_iter_ttl`, which first shipped in 10.2.0, so
-the JNI library will not build or load against 10.0.x or 10.1.x; stay on
-tidesdb-java 1.0.x for those. It does not work against a 9.x library at all: the
+This binding targets **TidesDB 10.3.0 or newer**. Version 1.2.0 calls
+`tidesdb_txn_get_latest` and `tidesdb_txn_set_write_base`, which first shipped
+in 10.3.0, so the JNI library will not build or load against an older 10.x; stay
+on tidesdb-java 1.1.x for 10.2.x and 1.0.x for 10.0.x and 10.1.x. It does not work against a 9.x library at all: the
 two have different public APIs and different on-disk formats.
 
 ## Requirements
 
 - Java 11 or higher
 - Maven 3.9.6+ (the bundled `./mvnw` wrapper fetches a suitable one)
-- TidesDB 10.2.0+ native library installed on the system
+- TidesDB 10.3.0+ native library installed on the system
 - A non-root user on Linux, macOS and the BSDs (see [Running as root](#running-as-root))
 
 ### Running as root
@@ -38,8 +38,7 @@ would be owned by root, and a later open as a regular user would fail. This is
 common in containers, whose default user is root: add a `USER` to the image, or
 run with `--user`. If a database directory is already owned by root, hand it to
 the intended user first with `chown -R <user>:<group> <database_path>`. The check
-does not apply on Windows. (The refusal ships in the TidesDB release after
-10.2.1; on 10.2.x a root process still opens, and it is still a bad idea.)
+does not apply on Windows.
 
 ### TidesDB built with jemalloc, tcmalloc or mimalloc
 
@@ -81,7 +80,7 @@ sudo cmake --install build
 <dependency>
     <groupId>com.tidesdb</groupId>
     <artifactId>tidesdb-java</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
 </dependency>
 ```
 
@@ -1198,6 +1197,17 @@ for (int attempt = 0; ; attempt++) {
 `ERR_NO_SPACE` is distinct from `ERR_IO` because it says what to do about it:
 the data is intact and the operation succeeds once space is freed, where an I/O
 error carries no such promise.
+
+## What's New in 1.2.0
+
+1.2.0 tracks TidesDB 10.3 and needs at least 10.3.0. It adds API and changes no
+existing signature, so code written for 1.1.x compiles unchanged.
+
+- `Transaction.getLatest(cf, key)` reads the newest committed version of a key
+  and returns it with its sequence as a `LatestValue`.
+- `Transaction.setWriteBase(cf, key, base)` checks the key's write at commit
+  from that sequence instead of from the snapshot. See
+  [Reading the Latest Version](#reading-the-latest-version).
 
 ## What's New in 1.1.0
 
