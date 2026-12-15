@@ -1817,6 +1817,78 @@ JNIEXPORT jbyteArray JNICALL Java_com_tidesdb_Transaction_nativeGetNoTrack(JNIEn
 }
 
 /**
+ * Reads the newest committed version of a key and the sequence to validate a write of it
+ * from. An absent key returns a LatestValue with a null value, since the sequence still
+ * matters to the caller.
+ */
+JNIEXPORT jobject JNICALL Java_com_tidesdb_Transaction_nativeGetLatest(JNIEnv *env, jclass cls,
+                                                                       jlong handle,
+                                                                       jlong cfHandle,
+                                                                       jbyteArray key)
+{
+    (void)cls;
+
+    jni_bytes_t k;
+    if (acquireBytes(env, key, &k) != 0) return NULL;
+
+    uint8_t *value = NULL;
+    size_t valueSize = 0;
+    uint64_t seq = 0;
+    int result = tidesdb_txn_get_latest(
+        (tidesdb_txn_t *)(uintptr_t)handle, (tidesdb_column_family_t *)(uintptr_t)cfHandle,
+        (const uint8_t *)k.data, (size_t)k.length, &value, &valueSize, &seq);
+
+    releaseBytes(env, &k);
+
+    if (result != TDB_SUCCESS && result != TDB_ERR_NOT_FOUND)
+    {
+        throwResult(env, result);
+        return NULL;
+    }
+
+    jbyteArray jValue = NULL;
+    if (result == TDB_SUCCESS)
+    {
+        jValue = toByteArrayAndFree(env, value, valueSize);
+        if (jValue == NULL) return NULL;
+    }
+
+    jclass latestClass = (*env)->FindClass(env, "com/tidesdb/LatestValue");
+    if (latestClass == NULL) return NULL;
+    jmethodID ctor = (*env)->GetMethodID(env, latestClass, "<init>", "([BJ)V");
+    jobject latest = NULL;
+    if (ctor != NULL)
+    {
+        latest = (*env)->NewObject(env, latestClass, ctor, jValue, (jlong)seq);
+    }
+    (*env)->DeleteLocalRef(env, latestClass);
+    if (jValue != NULL) (*env)->DeleteLocalRef(env, jValue);
+    return latest;
+}
+
+JNIEXPORT void JNICALL Java_com_tidesdb_Transaction_nativeSetWriteBase(JNIEnv *env, jclass cls,
+                                                                       jlong handle,
+                                                                       jlong cfHandle,
+                                                                       jbyteArray key, jlong base)
+{
+    (void)cls;
+
+    jni_bytes_t k;
+    if (acquireBytes(env, key, &k) != 0) return;
+
+    int result = tidesdb_txn_set_write_base(
+        (tidesdb_txn_t *)(uintptr_t)handle, (tidesdb_column_family_t *)(uintptr_t)cfHandle,
+        (const uint8_t *)k.data, (size_t)k.length, (uint64_t)base);
+
+    releaseBytes(env, &k);
+
+    if (result != TDB_SUCCESS)
+    {
+        throwResult(env, result);
+    }
+}
+
+/**
  * Reads the expiry of the key visible to the transaction, pending writes included.
  * Returns the absolute expiry in unix seconds, -1 for a key that never expires, and
  * Long.MIN_VALUE when the key is missing, deleted or expired -- the Java side turns

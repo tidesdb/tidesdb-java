@@ -17,17 +17,17 @@ If you want to download the source of this document, you can find it [here](http
 
 You **must** have the TidesDB shared C library installed on your system. You can find the installation instructions [here](/reference/building/#_top).
 
-This binding targets **TidesDB 10.2.0 or newer**. Version 1.1.0 calls
-`tidesdb_txn_get_ttl` and `tidesdb_iter_ttl`, which first shipped in 10.2.0, so
-the JNI library will not build or load against 10.0.x or 10.1.x; stay on
-tidesdb-java 1.0.x for those. It does not work against a 9.x library at all: the
+This binding targets **TidesDB 10.3.0 or newer**. Version 1.2.0 calls
+`tidesdb_txn_get_latest` and `tidesdb_txn_set_write_base`, which first shipped
+in 10.3.0, so the JNI library will not build or load against an older 10.x; stay
+on tidesdb-java 1.1.x for 10.2.x and 1.0.x for 10.0.x and 10.1.x. It does not work against a 9.x library at all: the
 two have different public APIs and different on-disk formats.
 
 ## Requirements
 
 - Java 11 or higher
 - Maven 3.9.6+ (the bundled `./mvnw` wrapper fetches a suitable one)
-- TidesDB 10.2.0+ native library installed on the system
+- TidesDB 10.3.0+ native library installed on the system
 - A non-root user on Linux, macOS and the BSDs (see [Running as root](#running-as-root))
 
 ### Running as root
@@ -38,8 +38,7 @@ would be owned by root, and a later open as a regular user would fail. This is
 common in containers, whose default user is root: add a `USER` to the image, or
 run with `--user`. If a database directory is already owned by root, hand it to
 the intended user first with `chown -R <user>:<group> <database_path>`. The check
-does not apply on Windows. (The refusal ships in the TidesDB release after
-10.2.1; on 10.2.x a root process still opens, and it is still a bad idea.)
+does not apply on Windows.
 
 ### TidesDB built with jemalloc, tcmalloc or mimalloc
 
@@ -81,7 +80,7 @@ sudo cmake --install build
 <dependency>
     <groupId>com.tidesdb</groupId>
     <artifactId>tidesdb-java</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
 </dependency>
 ```
 
@@ -423,6 +422,34 @@ long ceiling = txn.getReadSnapshot();
 The engine's sequence is unsigned 64-bit, so a ceiling of `UINT64_MAX` — what
 read-uncommitted filters at — arrives in Java as `-1`. Compare sequences with
 `Long.compareUnsigned`.
+
+#### Reading the Latest Version
+
+At `SNAPSHOT` a write is checked at commit against every version committed after
+the snapshot. A caller that holds its own lock on a key, such as a SQL layer
+doing a locking read, can read the newest committed version instead and have
+its write checked from there:
+
+```java
+try (Transaction txn = db.beginTransaction(IsolationLevel.SNAPSHOT)) {
+    // the caller already holds its own lock on "row:7"
+    LatestValue latest = txn.getLatest(cf, b("row:7"));
+    byte[] current = latest.getValue();          // null when the key is absent
+    txn.put(cf, b("row:7"), next(current));
+    txn.setWriteBase(cf, b("row:7"), latest.getSeq());
+    txn.commit();
+}
+```
+
+`getLatest` returns the transaction's own write as `get` does, and below
+`SNAPSHOT` it is `get` with a sequence of 0. The sequence is set for an absent
+key too. `setWriteBase` checks the key's write from that sequence instead of
+from the snapshot, so a commit after it still conflicts. The lowest base noted
+for a key is kept, it is capped at the first `getLatest` of the key, and a
+rollback to a savepoint drops the bases noted after it. A base is also valid
+for a key every writer commits together with such a key, such as a row's index
+entries. A base above what has committed throws `ERR_INVALID_ARGS`, and below
+`SNAPSHOT` the call does nothing.
 
 ### Savepoints
 
@@ -794,8 +821,10 @@ or must be empty. Writers wait while the backup drains in-flight writes, flushes
 and captures the manifest and file lengths. Writes resume **before** the data
 files are copied, so a long copy does not stall the application. A commit,
 prepare or `commitPrepared` that reaches that short admission window and waits
-past its timeout fails with `ERR_LOCKED`, which can be retried; a prepared
-transaction stays prepared. The result is directly openable:
+past its timeout fails with `ERR_LOCKED`. A commit or a prepare that fails this
+way has aborted its transaction, as a conflict does, so the whole transaction is
+what is retried; a `commitPrepared` leaves the transaction prepared and can be
+called again. The result is directly openable:
 
 ```java
 try (TidesDB restored = TidesDB.open(Config.builder("/path/to/backup").build())) {
@@ -1145,7 +1174,10 @@ loss: something else held what the call needed, nothing was written, and the
 remedy is always to try again. It is not confined to operations that take a
 family exclusively — a read has to open SSTables and walk sources a compaction
 may be moving, so any get, existence check or iterator step can report it too.
-Treat it as retry, never as absence and never as an error to surface.
+Treat it as retry, never as absence and never as an error to surface. A commit
+or a prepare that reports it, held behind a backup past its wait bound, has
+ended its transaction, so there it is the whole transaction that is tried again,
+as on `ERR_CONFLICT`.
 
 ```java
 for (int attempt = 0; ; attempt++) {
@@ -1165,6 +1197,17 @@ for (int attempt = 0; ; attempt++) {
 `ERR_NO_SPACE` is distinct from `ERR_IO` because it says what to do about it:
 the data is intact and the operation succeeds once space is freed, where an I/O
 error carries no such promise.
+
+## What's New in 1.2.0
+
+1.2.0 tracks TidesDB 10.3 and needs at least 10.3.0. It adds API and changes no
+existing signature, so code written for 1.1.x compiles unchanged.
+
+- `Transaction.getLatest(cf, key)` reads the newest committed version of a key
+  and returns it with its sequence as a `LatestValue`.
+- `Transaction.setWriteBase(cf, key, base)` checks the key's write at commit
+  from that sequence instead of from the snapshot. See
+  [Reading the Latest Version](#reading-the-latest-version).
 
 ## What's New in 1.1.0
 

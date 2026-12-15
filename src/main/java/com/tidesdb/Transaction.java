@@ -308,6 +308,57 @@ public class Transaction implements Closeable {
     }
 
     /**
+     * Reads the newest committed version of a key instead of the snapshot's,
+     * for a caller that holds its own lock on the key. The transaction's own
+     * write is returned as in {@link #get(ColumnFamily, byte[])}. Below
+     * snapshot isolation this is {@code get} with a sequence of 0.
+     *
+     * @param cf the target column family; must not be {@code null}
+     * @param key the key; must not be {@code null} or empty
+     * @return the value, {@code null} inside the result when the key is absent,
+     *         and the sequence to pass to
+     *         {@link #setWriteBase(ColumnFamily, byte[], long)}
+     * @throws IllegalArgumentException if {@code cf} is {@code null}, or
+     *         {@code key} is {@code null} or empty
+     * @throws IllegalStateException if this transaction is freed
+     * @throws TidesDBException if the native read fails, including
+     *         {@link TidesDBException#ERR_LOCKED} when contention left the read
+     *         unservable and it should be retried
+     */
+    public LatestValue getLatest(ColumnFamily cf, byte[] key) throws TidesDBException {
+        checkNotFreed();
+        requireCf(cf);
+        requireKey(key);
+        return nativeGetLatest(nativeHandle, cf.getNativeHandle(), key);
+    }
+
+    /**
+     * After writing a key from a {@link #getLatest(ColumnFamily, byte[])} read,
+     * checks the write at commit against versions committed after {@code base}
+     * instead of after the snapshot. Also valid for a key every writer commits
+     * together with such a key, such as a row's index entries. The lowest base
+     * for a key is kept, it is capped at the first {@code getLatest} of the key,
+     * and a rollback to a savepoint drops the bases noted after it. Below
+     * snapshot isolation this does nothing.
+     *
+     * @param cf the target column family; must not be {@code null}
+     * @param key the key; must not be {@code null} or empty
+     * @param base the sequence from {@link LatestValue#getSeq()}
+     * @throws IllegalArgumentException if {@code cf} is {@code null}, or
+     *         {@code key} is {@code null} or empty
+     * @throws IllegalStateException if this transaction is freed
+     * @throws TidesDBException {@link TidesDBException#ERR_INVALID_ARGS} for a
+     *         base above what has committed, or
+     *         {@link TidesDBException#ERR_MEMORY}, which aborts the transaction
+     */
+    public void setWriteBase(ColumnFamily cf, byte[] key, long base) throws TidesDBException {
+        checkNotFreed();
+        requireCf(cf);
+        requireKey(key);
+        nativeSetWriteBase(nativeHandle, cf.getNativeHandle(), key, base);
+    }
+
+    /**
      * Returns the sequence ceiling this transaction's reads filter at, so a
      * caller can reason about which committed versions the transaction can and
      * cannot see.
@@ -409,7 +460,8 @@ public class Transaction implements Closeable {
      *         aborted it through {@link #requestAbort()}, or
      *         {@link TidesDBException#ERR_LOCKED} if a concurrent
      *         {@link TidesDB#backup(String)} kept the commit waiting past its
-     *         admission timeout, in which case it can be retried
+     *         admission timeout, which aborts the transaction as a conflict
+     *         does, so the whole transaction is what is retried
      */
     public void commit() throws TidesDBException {
         checkNotFreed();
@@ -529,7 +581,7 @@ public class Transaction implements Closeable {
      *         {@link TidesDBException#ERR_CONFLICT}, or
      *         {@link TidesDBException#ERR_LOCKED} if a concurrent
      *         {@link TidesDB#backup(String)} kept it waiting past its admission
-     *         timeout
+     *         timeout, which aborts the transaction as a conflict does
      */
     public void prepare(byte[] xid) throws TidesDBException {
         checkNotFreed();
@@ -684,6 +736,11 @@ public class Transaction implements Closeable {
     private static native byte[] nativeGetNoTrack(long handle, long cfHandle, byte[] key) throws TidesDBException;
 
     private static native long nativeGetTtl(long handle, long cfHandle, byte[] key) throws TidesDBException;
+
+    private static native LatestValue nativeGetLatest(long handle, long cfHandle, byte[] key) throws TidesDBException;
+
+    private static native void nativeSetWriteBase(long handle, long cfHandle, byte[] key, long base)
+            throws TidesDBException;
 
     private static native boolean nativeContains(long handle, long cfHandle, byte[] key) throws TidesDBException;
 
