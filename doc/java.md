@@ -424,6 +424,34 @@ The engine's sequence is unsigned 64-bit, so a ceiling of `UINT64_MAX` — what
 read-uncommitted filters at — arrives in Java as `-1`. Compare sequences with
 `Long.compareUnsigned`.
 
+#### Reading the Latest Version
+
+At `SNAPSHOT` a write is checked at commit against every version committed after
+the snapshot. A caller that holds its own lock on a key, such as a SQL layer
+doing a locking read, can read the newest committed version instead and have
+its write checked from there:
+
+```java
+try (Transaction txn = db.beginTransaction(IsolationLevel.SNAPSHOT)) {
+    // the caller already holds its own lock on "row:7"
+    LatestValue latest = txn.getLatest(cf, b("row:7"));
+    byte[] current = latest.getValue();          // null when the key is absent
+    txn.put(cf, b("row:7"), next(current));
+    txn.setWriteBase(cf, b("row:7"), latest.getSeq());
+    txn.commit();
+}
+```
+
+`getLatest` returns the transaction's own write as `get` does, and below
+`SNAPSHOT` it is `get` with a sequence of 0. The sequence is set for an absent
+key too. `setWriteBase` checks the key's write from that sequence instead of
+from the snapshot, so a commit after it still conflicts. The lowest base noted
+for a key is kept, it is capped at the first `getLatest` of the key, and a
+rollback to a savepoint drops the bases noted after it. A base is also valid
+for a key every writer commits together with such a key, such as a row's index
+entries. A base above what has committed throws `ERR_INVALID_ARGS`, and below
+`SNAPSHOT` the call does nothing.
+
 ### Savepoints
 
 ```java

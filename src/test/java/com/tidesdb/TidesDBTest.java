@@ -1032,6 +1032,97 @@ public class TidesDBTest {
         }
 
         @Test
+        void getLatestReadsPastTheSnapshot() throws TidesDBException {
+            try (TidesDB db = openWithCf("latest-read", "cf")) {
+                ColumnFamily cf = db.getColumnFamily("cf");
+                write(db, cf, "k", "old");
+
+                try (Transaction txn = db.beginTransaction(IsolationLevel.SNAPSHOT)) {
+                    assertEquals("old", s(txn.get(cf, b("k"))));
+                    write(db, cf, "k", "new");
+
+                    assertEquals("old", s(txn.get(cf, b("k"))));
+                    LatestValue latest = txn.getLatest(cf, b("k"));
+                    assertEquals("new", s(latest.getValue()));
+                    assertTrue(Long.compareUnsigned(latest.getSeq(), txn.getReadSnapshot()) > 0);
+
+                    assertNull(txn.getLatest(cf, b("absent")).getValue());
+                    txn.rollback();
+                }
+            }
+        }
+
+        @Test
+        void getLatestReturnsTheTransactionsOwnWrite() throws TidesDBException {
+            try (TidesDB db = openWithCf("latest-own", "cf")) {
+                ColumnFamily cf = db.getColumnFamily("cf");
+                write(db, cf, "k", "old");
+
+                try (Transaction txn = db.beginTransaction(IsolationLevel.SNAPSHOT)) {
+                    txn.put(cf, b("k"), b("mine"));
+                    assertEquals("mine", s(txn.getLatest(cf, b("k")).getValue()));
+                    txn.rollback();
+                }
+            }
+        }
+
+        @Test
+        void setWriteBaseValidatesFromTheLatestRead() throws TidesDBException {
+            try (TidesDB db = openWithCf("write-base", "cf")) {
+                ColumnFamily cf = db.getColumnFamily("cf");
+                write(db, cf, "k", "0");
+
+                try (Transaction txn = db.beginTransaction(IsolationLevel.SNAPSHOT)) {
+                    assertEquals("0", s(txn.get(cf, b("k"))));
+                    write(db, cf, "k", "1");
+
+                    LatestValue latest = txn.getLatest(cf, b("k"));
+                    assertEquals("1", s(latest.getValue()));
+                    txn.put(cf, b("k"), b("2"));
+                    txn.setWriteBase(cf, b("k"), latest.getSeq());
+                    txn.commit();
+                }
+                assertEquals("2", read(db, cf, "k"));
+            }
+        }
+
+        @Test
+        void setWriteBaseStillConflictsAfterTheBase() throws TidesDBException {
+            try (TidesDB db = openWithCf("write-base-conflict", "cf")) {
+                ColumnFamily cf = db.getColumnFamily("cf");
+                write(db, cf, "k", "0");
+
+                try (Transaction txn = db.beginTransaction(IsolationLevel.SNAPSHOT)) {
+                    write(db, cf, "k", "1");
+                    long seq = txn.getLatest(cf, b("k")).getSeq();
+                    write(db, cf, "k", "2");
+
+                    txn.put(cf, b("k"), b("3"));
+                    txn.setWriteBase(cf, b("k"), seq);
+                    TidesDBException e = assertThrows(TidesDBException.class, txn::commit);
+                    assertEquals(TidesDBException.ERR_CONFLICT, e.getErrorCode());
+                }
+                assertEquals("2", read(db, cf, "k"));
+            }
+        }
+
+        @Test
+        void setWriteBaseRefusesABaseAboveWhatCommitted() throws TidesDBException {
+            try (TidesDB db = openWithCf("write-base-ahead", "cf")) {
+                ColumnFamily cf = db.getColumnFamily("cf");
+                write(db, cf, "k", "0");
+
+                try (Transaction txn = db.beginTransaction(IsolationLevel.SNAPSHOT)) {
+                    txn.put(cf, b("k"), b("1"));
+                    TidesDBException e = assertThrows(TidesDBException.class,
+                        () -> txn.setWriteBase(cf, b("k"), Long.MAX_VALUE));
+                    assertEquals(TidesDBException.ERR_INVALID_ARGS, e.getErrorCode());
+                    txn.rollback();
+                }
+            }
+        }
+
+        @Test
         void refusesACommitWhenAKeyAppearsInAScannedRange() throws TidesDBException {
             for (IsolationLevel level : new IsolationLevel[] {
                     IsolationLevel.REPEATABLE_READ, IsolationLevel.SERIALIZABLE}) {
