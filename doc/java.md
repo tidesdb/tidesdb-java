@@ -74,15 +74,36 @@ sudo cmake --install build
 
 ### Adding to Your Project
 
-**Maven**
+The binding is not on Maven Central. Either install it into your local Maven
+repository from a clone with `./mvnw install -DskipTests` and depend on it as
 
 ```xml
 <dependency>
     <groupId>com.tidesdb</groupId>
     <artifactId>tidesdb-java</artifactId>
-    <version>1.2.0</version>
+    <version>1.2.1</version>
 </dependency>
 ```
+
+or take it from JitPack, which builds a release tag on first request
+
+```xml
+<repositories>
+    <repository>
+        <id>jitpack.io</id>
+        <url>https://jitpack.io</url>
+    </repository>
+</repositories>
+
+<dependency>
+    <groupId>com.github.tidesdb</groupId>
+    <artifactId>tidesdb-java</artifactId>
+    <version>v1.2.1</version>
+</dependency>
+```
+
+Either way the jar carries only the Java classes. The JNI library built above
+must still be installed where the JVM can load it.
 
 ## Usage
 
