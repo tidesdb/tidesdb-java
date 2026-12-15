@@ -460,7 +460,8 @@ public class Transaction implements Closeable {
      *         aborted it through {@link #requestAbort()}, or
      *         {@link TidesDBException#ERR_LOCKED} if a concurrent
      *         {@link TidesDB#backup(String)} kept the commit waiting past its
-     *         admission timeout, in which case it can be retried
+     *         admission timeout, which aborts the transaction as a conflict
+     *         does, so the whole transaction is what is retried
      */
     public void commit() throws TidesDBException {
         checkNotFreed();
@@ -580,7 +581,7 @@ public class Transaction implements Closeable {
      *         {@link TidesDBException#ERR_CONFLICT}, or
      *         {@link TidesDBException#ERR_LOCKED} if a concurrent
      *         {@link TidesDB#backup(String)} kept it waiting past its admission
-     *         timeout
+     *         timeout, which aborts the transaction as a conflict does
      */
     public void prepare(byte[] xid) throws TidesDBException {
         checkNotFreed();

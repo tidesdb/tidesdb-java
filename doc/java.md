@@ -822,8 +822,10 @@ or must be empty. Writers wait while the backup drains in-flight writes, flushes
 and captures the manifest and file lengths. Writes resume **before** the data
 files are copied, so a long copy does not stall the application. A commit,
 prepare or `commitPrepared` that reaches that short admission window and waits
-past its timeout fails with `ERR_LOCKED`, which can be retried; a prepared
-transaction stays prepared. The result is directly openable:
+past its timeout fails with `ERR_LOCKED`. A commit or a prepare that fails this
+way has aborted its transaction, as a conflict does, so the whole transaction is
+what is retried; a `commitPrepared` leaves the transaction prepared and can be
+called again. The result is directly openable:
 
 ```java
 try (TidesDB restored = TidesDB.open(Config.builder("/path/to/backup").build())) {
@@ -1173,7 +1175,10 @@ loss: something else held what the call needed, nothing was written, and the
 remedy is always to try again. It is not confined to operations that take a
 family exclusively — a read has to open SSTables and walk sources a compaction
 may be moving, so any get, existence check or iterator step can report it too.
-Treat it as retry, never as absence and never as an error to surface.
+Treat it as retry, never as absence and never as an error to surface. A commit
+or a prepare that reports it, held behind a backup past its wait bound, has
+ended its transaction, so there it is the whole transaction that is tried again,
+as on `ERR_CONFLICT`.
 
 ```java
 for (int attempt = 0; ; attempt++) {
